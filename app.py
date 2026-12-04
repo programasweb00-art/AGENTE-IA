@@ -2,7 +2,7 @@ import os
 import json
 from flask import Flask, request, jsonify, session
 from dotenv import load_dotenv
-from azure.identity import InteractiveBrowserCredential
+from azure.identity import ClientSecretCredential, InteractiveBrowserCredential
 from azure.ai.projects import AIProjectClient
 from db_tools import consultar_estado_tramite, consultar_saldo_laboratorio
 
@@ -11,17 +11,27 @@ load_dotenv()
 app = Flask(__name__, static_folder="static")
 app.secret_key = "oeraae-fim-uni-secret-key"
 
-# Abre el navegador para iniciar sesión sin necesitar Azure CLI ni permisos de administrador
-credential = InteractiveBrowserCredential()
+tenant_id = os.environ.get("AZURE_TENANT_ID", "").strip()
+client_id = os.environ.get("AZURE_CLIENT_ID", "").strip()
+client_secret = os.environ.get("AZURE_CLIENT_SECRET", "").strip()
+
+if tenant_id and client_id and client_secret:
+    credential = ClientSecretCredential(
+        tenant_id=tenant_id,
+        client_id=client_id,
+        client_secret=client_secret,
+    )
+else:
+    credential = InteractiveBrowserCredential()
 
 project = AIProjectClient(
-    endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],
-    credential=credential
+    endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"].strip(),
+    credential=credential,
 )
 
 AGENTS = {
-    "agente1": os.environ["AGENT_1_NAME"],
-    "agente2": os.environ["AGENT_2_NAME"]
+    "agente1": os.environ["AGENT_1_NAME"].strip(),
+    "agente2": os.environ["AGENT_2_NAME"].strip(),
 }
 
 TOOLS = [
