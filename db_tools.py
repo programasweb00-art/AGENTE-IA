@@ -19,6 +19,7 @@ def init_historial_db():
             """
             CREATE TABLE IF NOT EXISTS conversaciones (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_key TEXT NOT NULL DEFAULT 'default',
                 agent_key TEXT NOT NULL,
                 titulo TEXT NOT NULL,
                 last_response_id TEXT,
@@ -27,6 +28,13 @@ def init_historial_db():
             )
             """
         )
+        # Migración suave si la tabla ya existía sin client_key
+        columnas = [row["name"] for row in connection.execute("PRAGMA table_info(conversaciones)").fetchall()]
+        if "client_key" not in columnas:
+            connection.execute(
+                "ALTER TABLE conversaciones ADD COLUMN client_key TEXT NOT NULL DEFAULT 'default'"
+            )
+
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS mensajes (
@@ -41,16 +49,17 @@ def init_historial_db():
         )
 
 
-def crear_conversacion(agent_key: str, titulo: str = "Nueva conversación") -> int:
+def crear_conversacion(agent_key: str, client_key: str = "default", titulo: str = "Nueva conversación") -> int:
     init_historial_db()
+    client_limpio = (client_key or "default").strip()[:80] or "default"
     titulo_limpio = (titulo or "Nueva conversación").strip()[:80] or "Nueva conversación"
     with _conectar() as connection:
         cursor = connection.execute(
             """
-            INSERT INTO conversaciones (agent_key, titulo)
-            VALUES (?, ?)
+            INSERT INTO conversaciones (client_key, agent_key, titulo)
+            VALUES (?, ?, ?)
             """,
-            (agent_key, titulo_limpio),
+            (client_limpio, agent_key, titulo_limpio),
         )
         return int(cursor.lastrowid)
 
@@ -107,32 +116,34 @@ def actualizar_response_id(conversacion_id: int, response_id: str):
         )
 
 
-def listar_conversaciones(agent_key: str, limite: int = 25):
+def listar_conversaciones(agent_key: str, client_key: str = "default", limite: int = 25):
     init_historial_db()
+    client_limpio = (client_key or "default").strip()[:80] or "default"
     with _conectar() as connection:
         filas = connection.execute(
             """
-            SELECT id, agent_key, titulo, last_response_id, creada_en, actualizada_en
+            SELECT id, client_key, agent_key, titulo, last_response_id, creada_en, actualizada_en
             FROM conversaciones
-            WHERE agent_key = ?
+            WHERE agent_key = ? AND client_key = ?
             ORDER BY actualizada_en DESC, id DESC
             LIMIT ?
             """,
-            (agent_key, limite),
+            (agent_key, client_limpio, limite),
         ).fetchall()
         return [dict(fila) for fila in filas]
 
 
-def obtener_mensajes(conversacion_id: int):
+def obtener_mensajes(conversacion_id: int, client_key: str = "default"):
     init_historial_db()
+    client_limpio = (client_key or "default").strip()[:80] or "default"
     with _conectar() as connection:
         conv = connection.execute(
             """
-            SELECT id, agent_key, titulo, last_response_id, creada_en, actualizada_en
+            SELECT id, client_key, agent_key, titulo, last_response_id, creada_en, actualizada_en
             FROM conversaciones
-            WHERE id = ?
+            WHERE id = ? AND client_key = ?
             """,
-            (conversacion_id,),
+            (conversacion_id, client_limpio),
         ).fetchone()
         if not conv:
             return None
@@ -150,6 +161,19 @@ def obtener_mensajes(conversacion_id: int):
             "conversacion": dict(conv),
             "mensajes": [dict(m) for m in msgs],
         }
+
+
+def limpiar_historial(agent_key: str, client_key: str = "default"):
+    init_historial_db()
+    client_limpio = (client_key or "default").strip()[:80] or "default"
+    with _conectar() as connection:
+        connection.execute(
+            """
+            DELETE FROM conversaciones
+            WHERE agent_key = ? AND client_key = ?
+            """,
+            (agent_key, client_limpio),
+        )
 
 
 def _normalizar(value: str) -> str:
@@ -224,13 +248,3 @@ def consultar_saldo_laboratorio(codigo_lab: str):
             "encontrado": False,
             "mensaje": f"No fue posible consultar la base de datos: {exc}"
         }
-        def limpiar_historial(agent_key: str):
-    init_historial_db()
-    with _conectar() as connection:
-        connection.execute(
-            """
-            DELETE FROM conversaciones
-            WHERE agent_key = ?
-            """,
-            (agent_key,),
-        )

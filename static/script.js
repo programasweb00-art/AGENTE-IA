@@ -5,6 +5,7 @@ const chatForm = document.getElementById("chatForm");
 const messageInput = document.getElementById("messageInput");
 const sendButton = document.getElementById("sendButton");
 const newConversationButton = document.getElementById("newConversationButton");
+const clearHistoryButton = document.getElementById("clearHistoryButton");
 const historyList = document.getElementById("historyList");
 const historySidebar = document.getElementById("historySidebar");
 const toggleHistoryButton = document.getElementById("toggleHistoryButton");
@@ -34,6 +35,19 @@ const agentInfo = {
     }
 };
 
+function getOrCreateClientId() {
+    const storageKey = "oeraae_client_id";
+    let id = localStorage.getItem(storageKey);
+    if (!id) {
+        id = (crypto && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : `cli_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem(storageKey, id);
+    }
+    return id;
+}
+
+const CLIENT_ID = getOrCreateClientId();
 let activeConversationId = null;
 
 function renderMessage(text, type) {
@@ -134,7 +148,11 @@ function renderHistoryList(conversaciones, currentId) {
 async function loadHistoryForAgent(agentKey) {
     renderQuickPrompts(agentKey);
     try {
-        const response = await fetch(`/api/historial?agent=${encodeURIComponent(agentKey)}`);
+        const params = new URLSearchParams({
+            agent: agentKey,
+            client_id: CLIENT_ID
+        });
+        const response = await fetch(`/api/historial?${params.toString()}`);
         const data = await response.json();
         if (!response.ok) {
             throw new Error(data.error || "No se pudo cargar el historial.");
@@ -150,7 +168,8 @@ async function loadHistoryForAgent(agentKey) {
 
 async function openConversation(convId) {
     try {
-        const response = await fetch(`/api/conversaciones/${convId}`);
+        const params = new URLSearchParams({ client_id: CLIENT_ID });
+        const response = await fetch(`/api/conversaciones/${convId}?${params.toString()}`);
         const data = await response.json();
         if (!response.ok) {
             throw new Error(data.error || "No se pudo abrir la conversación.");
@@ -169,7 +188,11 @@ async function openConversation(convId) {
 }
 
 async function refreshHistoryList(agentKey) {
-    const response = await fetch(`/api/historial?agent=${encodeURIComponent(agentKey)}`);
+    const params = new URLSearchParams({
+        agent: agentKey,
+        client_id: CLIENT_ID
+    });
+    const response = await fetch(`/api/historial?${params.toString()}`);
     if (!response.ok) return;
     const data = await response.json();
     renderHistoryList(data.conversaciones, activeConversationId);
@@ -206,7 +229,8 @@ chatForm.addEventListener("submit", async (event) => {
             },
             body: JSON.stringify({
                 agent: agentSelect.value,
-                message: message
+                message: message,
+                client_id: CLIENT_ID
             })
         });
 
@@ -228,32 +252,40 @@ chatForm.addEventListener("submit", async (event) => {
         messageInput.focus();
     }
 });
-const clearHistoryButton = document.getElementById("clearHistoryButton");
 
-clearHistoryButton.addEventListener("click", async () => {
-    const agentKey = agentSelect.value;
-    const confirmar = window.confirm("¿Deseas eliminar todo el historial de esta área?");
-    if (!confirmar) return;
+if (clearHistoryButton) {
+    clearHistoryButton.addEventListener("click", async () => {
+        const agentKey = agentSelect.value;
+        const confirmar = window.confirm("¿Deseas eliminar todo el historial de esta área?");
+        if (!confirmar) return;
 
-    clearHistoryButton.disabled = true;
-    try {
-        const response = await fetch(`/api/historial?agent=${encodeURIComponent(agentKey)}`, {
-            method: "DELETE"
-        });
-        const data = await response.json();
-        if (!response.ok) {
-            throw new Error(data.error || "No se pudo limpiar el historial.");
+        clearHistoryButton.disabled = true;
+        try {
+            const params = new URLSearchParams({
+                agent: agentKey,
+                client_id: CLIENT_ID
+            });
+            const response = await fetch(`/api/historial?${params.toString()}`, {
+                method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ agent: agentKey, client_id: CLIENT_ID })
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || "No se pudo limpiar el historial.");
+            }
+
+            activeConversationId = data.conversacion_id;
+            renderConversationMessages([], agentKey);
+            await refreshHistoryList(agentKey);
+        } catch (error) {
+            renderMessage(error.message || "No se pudo limpiar el historial.", "error");
+        } finally {
+            clearHistoryButton.disabled = false;
         }
+    });
+}
 
-        activeConversationId = data.conversacion_id;
-        renderConversationMessages([], agentKey, "Historial eliminado. Se inició una nueva conversación.");
-        await refreshHistoryList(agentKey);
-    } catch (error) {
-        renderMessage(error.message || "No se pudo limpiar el historial.", "error");
-    } finally {
-        clearHistoryButton.disabled = false;
-    }
-});
 newConversationButton.addEventListener("click", async () => {
     const agentKey = agentSelect.value;
     newConversationButton.disabled = true;
@@ -262,7 +294,7 @@ newConversationButton.addEventListener("click", async () => {
         const response = await fetch("/api/reset", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ agent: agentKey })
+            body: JSON.stringify({ agent: agentKey, client_id: CLIENT_ID })
         });
 
         const data = await response.json();
@@ -271,11 +303,7 @@ newConversationButton.addEventListener("click", async () => {
         }
 
         activeConversationId = data.conversacion_id;
-        renderConversationMessages(
-            [],
-            agentKey,
-            "Se ha iniciado una nueva conversación. El contexto anterior fue reiniciado."
-        );
+        renderConversationMessages([], agentKey);
         await refreshHistoryList(agentKey);
     } catch (error) {
         renderMessage(error.message || "No fue posible reiniciar la conversación.", "error");

@@ -11,6 +11,7 @@ from db_tools import (
     actualizar_response_id,
     listar_conversaciones,
     obtener_mensajes,
+    limpiar_historial,
     consultar_estado_tramite,
     consultar_saldo_laboratorio,
 )
@@ -100,24 +101,34 @@ def execute_tool(call):
     return {"encontrado": False, "mensaje": "Herramienta no reconocida."}
 
 
-def _obtener_o_crear_conversacion_activa(agent_key: str) -> dict:
+def _get_client_key(payload: dict | None = None) -> str:
+    raw = ""
+    if payload:
+        raw = str(payload.get("client_id") or "")
+    if not raw:
+        raw = str(request.args.get("client_id") or request.headers.get("X-Client-Id") or "")
+    limpio = "".join(ch for ch in raw.strip() if ch.isalnum() or ch in ("-", "_"))
+    return limpio[:80] or "default"
+
+
+def _obtener_o_crear_conversacion_activa(agent_key: str, client_key: str) -> dict:
     active_map = session.get("active_conversations", {})
-    conv_id = active_map.get(agent_key)
+    conv_id = active_map.get(f"{client_key}:{agent_key}")
 
     if conv_id:
-        data = obtener_mensajes(int(conv_id))
+        data = obtener_mensajes(int(conv_id), client_key=client_key)
         if data and data["conversacion"]["agent_key"] == agent_key:
             return data
 
-    conversaciones = listar_conversaciones(agent_key, limite=1)
+    conversaciones = listar_conversaciones(agent_key, client_key=client_key, limite=1)
     if conversaciones:
         conv_id = conversaciones[0]["id"]
     else:
-        conv_id = crear_conversacion(agent_key)
+        conv_id = crear_conversacion(agent_key, client_key=client_key)
 
-    active_map[agent_key] = conv_id
+    active_map[f"{client_key}:{agent_key}"] = conv_id
     session["active_conversations"] = active_map
-    return obtener_mensajes(conv_id)
+    return obtener_mensajes(conv_id, client_key=client_key)
 
 
 @app.get("/")
@@ -131,8 +142,9 @@ def historial():
     if agent_key not in AGENTS:
         return jsonify({"error": "Agente no válido"}), 400
 
-    conversaciones = listar_conversaciones(agent_key)
-    activa = _obtener_o_crear_conversacion_activa(agent_key)
+    client_key = _get_client_key()
+    conversaciones = listar_conversaciones(agent_key, client_key=client_key)
+    activa = _obtener_o_crear_conversacion_activa(agent_key, client_key=client_key)
     return jsonify({
         "conversaciones": conversaciones,
         "conversacion_activa": activa["conversacion"],
@@ -140,15 +152,38 @@ def historial():
     })
 
 
+@app.delete("/api/historial")
+def borrar_historial():
+    data = request.get_json(silent=True) or {}
+    agent_key = request.args.get("agent") or data.get("agent")
+    if agent_key not in AGENTS:
+        return jsonify({"error": "Agente no válido"}), 400
+
+    client_key = _get_client_key(data)
+    limpiar_historial(agent_key, client_key=client_key)
+    nueva_id = crear_conversacion(agent_key, client_key=client_key)
+
+    active_map = session.get("active_conversations", {})
+    active_map[f"{client_key}:{agent_key}"] = nueva_id
+    session["active_conversations"] = active_map
+
+    return jsonify({
+        "ok": True,
+        "conversacion_id": nueva_id,
+        "message": "Historial eliminado."
+    })
+
+
 @app.get("/api/conversaciones/<int:conv_id>")
 def ver_conversacion(conv_id: int):
-    data = obtener_mensajes(conv_id)
+    client_key = _get_client_key()
+    data = obtener_mensajes(conv_id, client_key=client_key)
     if not data:
         return jsonify({"error": "Conversación no encontrada"}), 404
 
     agent_key = data["conversacion"]["agent_key"]
     active_map = session.get("active_conversations", {})
-    active_map[agent_key] = conv_id
+    active_map[f"{client_key}:{agent_key}"] = conv_id
     session["active_conversations"] = active_map
 
     return jsonify({
@@ -165,9 +200,10 @@ def reset_conversation():
     if agent_key not in AGENTS:
         return jsonify({"error": "Agente no válido"}), 400
 
-    nueva_id = crear_conversacion(agent_key)
+    client_key = _get_client_key(data)
+    nueva_id = crear_conversacion(agent_key, client_key=client_key)
     active_map = session.get("active_conversations", {})
-    active_map[agent_key] = nueva_id
+    active_map[f"{client_key}:{agent_key}"] = nueva_id
     session["active_conversations"] = active_map
 
     return jsonify({
@@ -189,8 +225,9 @@ def chat():
     if not isinstance(message, str) or not message.strip():
         return jsonify({"error": "Mensaje no válido"}), 400
 
+    client_key = _get_client_key(data)
     texto_usuario = message.strip()
-    activa = _obtener_o_crear_conversacion_activa(agent_key)
+    activa = _obtener_o_crear_conversacion_activa(agent_key, client_key=client_key)
     conv_id = activa["conversacion"]["id"]
     previous_response_id = activa["conversacion"].get("last_response_id")
 
@@ -203,7 +240,12 @@ def chat():
         if previous_response_id:
             create_args["previous_response_id"] = previous_response_id
 
-        response = client.responses.create(**create_args)
+        try:
+            response = client.responses.create(**create_args)
+        except Exception:
+            if not previous_response_id:
+                raise
+            response = client.responses.create(input=texto_usuario)
 
         function_calls = []
         for item in getattr(response, "output", []) or []:
@@ -252,25 +294,3 @@ def chat():
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=True)
-    @app.delete("/api/historial")
-def borrar_historial():
-    agent_key = request.args.get("agent")
-    if not agent_key:
-        data = request.get_json(silent=True) or {}
-        agent_key = data.get("agent")
-
-    if agent_key not in AGENTS:
-        return jsonify({"error": "Agente no válido"}), 400
-
-    limpiar_historial(agent_key)
-    nueva_id = crear_conversacion(agent_key)
-
-    active_map = session.get("active_conversations", {})
-    active_map[agent_key] = nueva_id
-    session["active_conversations"] = active_map
-
-    return jsonify({
-        "ok": True,
-        "conversacion_id": nueva_id,
-        "message": "Historial eliminado."
-    })
