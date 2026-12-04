@@ -1,8 +1,155 @@
+import os
 import sqlite3
-import json
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "oeraae_fim.db"
+DB_PATH = Path(os.environ.get("SQLITE_DB_PATH", Path(__file__).resolve().parent / "oeraae_fim.db"))
+
+
+def _conectar():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
+
+
+def init_historial_db():
+    with _conectar() as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS conversaciones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_key TEXT NOT NULL,
+                titulo TEXT NOT NULL,
+                last_response_id TEXT,
+                creada_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                actualizada_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS mensajes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversacion_id INTEGER NOT NULL,
+                rol TEXT NOT NULL CHECK(rol IN ('user', 'assistant')),
+                contenido TEXT NOT NULL,
+                creado_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (conversacion_id) REFERENCES conversaciones(id) ON DELETE CASCADE
+            )
+            """
+        )
+
+
+def crear_conversacion(agent_key: str, titulo: str = "Nueva conversación") -> int:
+    init_historial_db()
+    titulo_limpio = (titulo or "Nueva conversación").strip()[:80] or "Nueva conversación"
+    with _conectar() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO conversaciones (agent_key, titulo)
+            VALUES (?, ?)
+            """,
+            (agent_key, titulo_limpio),
+        )
+        return int(cursor.lastrowid)
+
+
+def guardar_mensaje(conversacion_id: int, rol: str, contenido: str, actualizar_titulo_si_vacio: bool = False):
+    init_historial_db()
+    with _conectar() as connection:
+        connection.execute(
+            """
+            INSERT INTO mensajes (conversacion_id, rol, contenido)
+            VALUES (?, ?, ?)
+            """,
+            (conversacion_id, rol, contenido),
+        )
+        if actualizar_titulo_si_vacio and rol == "user":
+            titulo_sugerido = contenido.strip().replace("\n", " ")[:60]
+            if titulo_sugerido:
+                connection.execute(
+                    """
+                    UPDATE conversaciones
+                    SET titulo = CASE
+                            WHEN titulo = 'Nueva conversación' THEN ?
+                            ELSE titulo
+                        END,
+                        actualizada_en = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (titulo_sugerido, conversacion_id),
+                )
+                return
+
+        connection.execute(
+            """
+            UPDATE conversaciones
+            SET actualizada_en = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (conversacion_id,),
+        )
+
+
+def actualizar_response_id(conversacion_id: int, response_id: str):
+    if not response_id:
+        return
+    init_historial_db()
+    with _conectar() as connection:
+        connection.execute(
+            """
+            UPDATE conversaciones
+            SET last_response_id = ?, actualizada_en = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (response_id, conversacion_id),
+        )
+
+
+def listar_conversaciones(agent_key: str, limite: int = 25):
+    init_historial_db()
+    with _conectar() as connection:
+        filas = connection.execute(
+            """
+            SELECT id, agent_key, titulo, last_response_id, creada_en, actualizada_en
+            FROM conversaciones
+            WHERE agent_key = ?
+            ORDER BY actualizada_en DESC, id DESC
+            LIMIT ?
+            """,
+            (agent_key, limite),
+        ).fetchall()
+        return [dict(fila) for fila in filas]
+
+
+def obtener_mensajes(conversacion_id: int):
+    init_historial_db()
+    with _conectar() as connection:
+        conv = connection.execute(
+            """
+            SELECT id, agent_key, titulo, last_response_id, creada_en, actualizada_en
+            FROM conversaciones
+            WHERE id = ?
+            """,
+            (conversacion_id,),
+        ).fetchone()
+        if not conv:
+            return None
+
+        msgs = connection.execute(
+            """
+            SELECT id, rol, contenido, creado_en
+            FROM mensajes
+            WHERE conversacion_id = ?
+            ORDER BY id ASC
+            """,
+            (conversacion_id,),
+        ).fetchall()
+        return {
+            "conversacion": dict(conv),
+            "mensajes": [dict(m) for m in msgs],
+        }
 
 
 def _normalizar(value: str) -> str:
@@ -15,8 +162,7 @@ def consultar_estado_tramite(codigo_uni: str):
         return {"encontrado": False, "mensaje": "No se proporcionó un código UNI."}
 
     try:
-        with sqlite3.connect(DB_PATH) as connection:
-            connection.row_factory = sqlite3.Row
+        with _conectar() as connection:
             filas = connection.execute(
                 """
                 SELECT codigo_uni, nombre_estudiante, especialidad, tipo_tramite,
@@ -53,8 +199,7 @@ def consultar_saldo_laboratorio(codigo_lab: str):
         return {"encontrado": False, "mensaje": "No se proporcionó un código de laboratorio."}
 
     try:
-        with sqlite3.connect(DB_PATH) as connection:
-            connection.row_factory = sqlite3.Row
+        with _conectar() as connection:
             fila = connection.execute(
                 """
                 SELECT codigo_lab, nombre_laboratorio, jefe_responsable,

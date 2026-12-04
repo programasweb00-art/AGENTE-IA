@@ -4,12 +4,23 @@ from flask import Flask, request, jsonify, session
 from dotenv import load_dotenv
 from azure.identity import ClientSecretCredential, InteractiveBrowserCredential
 from azure.ai.projects import AIProjectClient
-from db_tools import consultar_estado_tramite, consultar_saldo_laboratorio
+from db_tools import (
+    init_historial_db,
+    crear_conversacion,
+    guardar_mensaje,
+    actualizar_response_id,
+    listar_conversaciones,
+    obtener_mensajes,
+    consultar_estado_tramite,
+    consultar_saldo_laboratorio,
+)
 
 load_dotenv()
 
 app = Flask(__name__, static_folder="static")
-app.secret_key = "oeraae-fim-uni-secret-key"
+app.secret_key = os.environ.get("FLASK_SECRET_KEY", "oeraae-fim-uni-secret-key")
+
+init_historial_db()
 
 tenant_id = os.environ.get("AZURE_TENANT_ID", "").strip()
 client_id = os.environ.get("AZURE_CLIENT_ID", "").strip()
@@ -89,9 +100,61 @@ def execute_tool(call):
     return {"encontrado": False, "mensaje": "Herramienta no reconocida."}
 
 
+def _obtener_o_crear_conversacion_activa(agent_key: str) -> dict:
+    active_map = session.get("active_conversations", {})
+    conv_id = active_map.get(agent_key)
+
+    if conv_id:
+        data = obtener_mensajes(int(conv_id))
+        if data and data["conversacion"]["agent_key"] == agent_key:
+            return data
+
+    conversaciones = listar_conversaciones(agent_key, limite=1)
+    if conversaciones:
+        conv_id = conversaciones[0]["id"]
+    else:
+        conv_id = crear_conversacion(agent_key)
+
+    active_map[agent_key] = conv_id
+    session["active_conversations"] = active_map
+    return obtener_mensajes(conv_id)
+
+
 @app.get("/")
 def inicio():
     return app.send_static_file("index.html")
+
+
+@app.get("/api/historial")
+def historial():
+    agent_key = request.args.get("agent", "agente1")
+    if agent_key not in AGENTS:
+        return jsonify({"error": "Agente no válido"}), 400
+
+    conversaciones = listar_conversaciones(agent_key)
+    activa = _obtener_o_crear_conversacion_activa(agent_key)
+    return jsonify({
+        "conversaciones": conversaciones,
+        "conversacion_activa": activa["conversacion"],
+        "mensajes": activa["mensajes"],
+    })
+
+
+@app.get("/api/conversaciones/<int:conv_id>")
+def ver_conversacion(conv_id: int):
+    data = obtener_mensajes(conv_id)
+    if not data:
+        return jsonify({"error": "Conversación no encontrada"}), 404
+
+    agent_key = data["conversacion"]["agent_key"]
+    active_map = session.get("active_conversations", {})
+    active_map[agent_key] = conv_id
+    session["active_conversations"] = active_map
+
+    return jsonify({
+        "conversacion": data["conversacion"],
+        "mensajes": data["mensajes"],
+    })
 
 
 @app.post("/api/reset")
@@ -102,10 +165,16 @@ def reset_conversation():
     if agent_key not in AGENTS:
         return jsonify({"error": "Agente no válido"}), 400
 
-    conversation_state = session.get("conversation_state", {})
-    conversation_state.pop(agent_key, None)
-    session["conversation_state"] = conversation_state
-    return jsonify({"ok": True, "message": "Memoria conversacional reiniciada."})
+    nueva_id = crear_conversacion(agent_key)
+    active_map = session.get("active_conversations", {})
+    active_map[agent_key] = nueva_id
+    session["active_conversations"] = active_map
+
+    return jsonify({
+        "ok": True,
+        "conversacion_id": nueva_id,
+        "message": "Nueva conversación iniciada."
+    })
 
 
 @app.post("/api/chat")
@@ -120,13 +189,17 @@ def chat():
     if not isinstance(message, str) or not message.strip():
         return jsonify({"error": "Mensaje no válido"}), 400
 
+    texto_usuario = message.strip()
+    activa = _obtener_o_crear_conversacion_activa(agent_key)
+    conv_id = activa["conversacion"]["id"]
+    previous_response_id = activa["conversacion"].get("last_response_id")
+
+    guardar_mensaje(conv_id, "user", texto_usuario, actualizar_titulo_si_vacio=True)
+
     try:
         client = project.get_openai_client(agent_name=AGENTS[agent_key])
-        conversation_state = session.get("conversation_state", {})
-        previous_response_id = conversation_state.get(agent_key)
 
-        # No envíes "tools" aquí: el agente de Foundry ya gestiona su configuración
-        create_args = {"input": message.strip()}
+        create_args = {"input": texto_usuario}
         if previous_response_id:
             create_args["previous_response_id"] = previous_response_id
 
@@ -162,10 +235,14 @@ def chat():
         reply = getattr(response, "output_text", None) or "Sin respuesta"
 
         if getattr(response, "id", None):
-            conversation_state[agent_key] = response.id
-            session["conversation_state"] = conversation_state
+            actualizar_response_id(conv_id, response.id)
 
-        return jsonify({"reply": reply})
+        guardar_mensaje(conv_id, "assistant", reply)
+
+        return jsonify({
+            "reply": reply,
+            "conversacion_id": conv_id,
+        })
     except Exception as exc:
         app.logger.exception("Error al consultar Foundry")
         return jsonify({

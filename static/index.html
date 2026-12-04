@@ -14,33 +14,50 @@
                 <h1>Asistente Virtual OERAAE</h1>
                 <p>Oficina de Estadística, Registro Académico y Actividades Económicas</p>
             </div>
+            <button id="toggleHistoryButton" class="history-toggle-button" type="button" aria-expanded="true" aria-controls="historySidebar">
+                Historial
+            </button>
         </header>
 
-        <section class="chat-body">
-            <div class="agent-controls">
-                <div class="agent-select-wrapper">
-                    <label for="agent">Seleccione el área de atención</label>
-                    <select id="agent" name="agent">
-                        <option value="agente1">Área de Registro Académico (Trámites, Matrícula y Constancias)</option>
-                        <option value="agente2">Área de Actividades Económicas (Caja Chica, Rendiciones y Requerimientos)</option>
-                    </select>
+        <div class="workspace-grid">
+            <aside id="historySidebar" class="history-sidebar" aria-label="Historial de conversaciones">
+                <div class="sidebar-header">
+                    <h2>Historial</h2>
+                    <span id="historyAgentTitle" class="sidebar-agent-tag">Registro Académico</span>
                 </div>
-                <button id="newConversationButton" class="secondary-button" type="button">Nueva conversación</button>
-            </div>
+                <ul id="historyList" class="history-list" aria-live="polite">
+                    <li class="history-empty">Cargando conversaciones...</li>
+                </ul>
+            </aside>
 
-            <div id="agentDescription" class="agent-description" role="status">
-                Asistente del Área de Registro Académico. Puedes consultar sobre trámites, matrícula y constancias.
-            </div>
+            <section class="chat-body">
+                <div class="agent-controls">
+                    <div class="agent-select-wrapper">
+                        <label for="agent">Seleccione el área de atención</label>
+                        <select id="agent" name="agent">
+                            <option value="agente1">Área de Registro Académico (Trámites, Matrícula y Constancias)</option>
+                            <option value="agente2">Área de Actividades Económicas (Caja Chica, Rendiciones y Requerimientos)</option>
+                        </select>
+                    </div>
+                    <button id="newConversationButton" class="secondary-button" type="button">Nueva conversación</button>
+                </div>
 
-            <div id="messages" class="messages" aria-live="polite">
-                <div class="message bot">¡Hola! Soy el asistente de OERAAE. ¿En qué puedo ayudarte hoy?</div>
-            </div>
+                <div id="agentDescription" class="agent-description" role="status">
+                    Asistente del Área de Registro Académico. Puedes consultar sobre trámites, matrícula y constancias.
+                </div>
 
-            <form id="chatForm" class="chat-form">
-                <input id="messageInput" type="text" name="message" placeholder="Escribe tu consulta..." autocomplete="off" required>
-                <button id="sendButton" type="submit">Enviar</button>
-            </form>
-        </section>
+                <div id="quickPrompts" class="quick-prompts" aria-label="Consultas sugeridas"></div>
+
+                <div id="messages" class="messages" aria-live="polite">
+                    <div class="message bot">Hola, soy tu asistente del Área de Registro Académico. Estoy disponible para ayudarte con trámites, matrícula y constancias.</div>
+                </div>
+
+                <form id="chatForm" class="chat-form">
+                    <input id="messageInput" type="text" name="message" placeholder="Escribe tu consulta..." autocomplete="off" required>
+                    <button id="sendButton" type="submit">Enviar</button>
+                </form>
+            </section>
+        </div>
     </main>
 
     <script src="/static/script.js"></script>

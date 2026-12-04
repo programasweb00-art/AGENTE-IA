@@ -5,35 +5,183 @@ const chatForm = document.getElementById("chatForm");
 const messageInput = document.getElementById("messageInput");
 const sendButton = document.getElementById("sendButton");
 const newConversationButton = document.getElementById("newConversationButton");
+const historyList = document.getElementById("historyList");
+const historySidebar = document.getElementById("historySidebar");
+const toggleHistoryButton = document.getElementById("toggleHistoryButton");
+const historyAgentTitle = document.getElementById("historyAgentTitle");
+const quickPrompts = document.getElementById("quickPrompts");
 
 const agentInfo = {
     agente1: {
+        shortLabel: "Registro Académico",
         description: "Asistente del Área de Registro Académico. Puedes consultar sobre trámites, matrícula y constancias.",
-        greeting: "Hola, soy tu asistente del Área de Registro Académico. Estoy disponible para ayudarte con trámites, matrícula y constancias."
+        greeting: "Hola, soy tu asistente del Área de Registro Académico. Estoy disponible para ayudarte con trámites, matrícula y constancias.",
+        prompts: [
+            "Requisitos para constancia de matrícula",
+            "Estado de trámite con código UNI",
+            "Fechas de rectificación de matrícula"
+        ]
     },
     agente2: {
+        shortLabel: "Actividades Económicas",
         description: "Asistente del Área de Actividades Económicas. Puedes consultar sobre caja chica, rendiciones y requerimientos.",
-        greeting: "Hola, soy tu asistente del Área de Actividades Económicas. Estoy disponible para ayudarte con caja chica, rendiciones y requerimientos."
+        greeting: "Hola, soy tu asistente del Área de Actividades Económicas. Estoy disponible para ayudarte con caja chica, rendiciones y requerimientos.",
+        prompts: [
+            "Cómo rendir caja chica en la FIM",
+            "Saldo de laboratorio LAB-E01",
+            "Pasos para requerimiento de bienes"
+        ]
     }
 };
 
+let activeConversationId = null;
+
 function renderMessage(text, type) {
+    const row = document.createElement("div");
+    row.className = `message-row ${type}`;
+
     const bubble = document.createElement("div");
     bubble.className = `message ${type}`;
     bubble.textContent = text;
-    messages.appendChild(bubble);
+    row.appendChild(bubble);
+
+    if (type === "bot") {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "copy-btn";
+        copyBtn.textContent = "Copiar";
+        copyBtn.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(text);
+                copyBtn.textContent = "Copiado";
+                setTimeout(() => {
+                    copyBtn.textContent = "Copiar";
+                }, 1400);
+            } catch {
+                copyBtn.textContent = "Error";
+            }
+        });
+        row.appendChild(copyBtn);
+    }
+
+    messages.appendChild(row);
     messages.scrollTop = messages.scrollHeight;
-    return bubble;
+    return row;
 }
 
-function resetChat(agentKey) {
+function renderQuickPrompts(agentKey) {
+    const info = agentInfo[agentKey] || agentInfo.agente1;
+    quickPrompts.replaceChildren();
+    info.prompts.forEach((promptText) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "quick-prompt";
+        chip.textContent = promptText;
+        chip.addEventListener("click", () => {
+            if (sendButton.disabled) return;
+            messageInput.value = promptText;
+            chatForm.requestSubmit();
+        });
+        quickPrompts.appendChild(chip);
+    });
+}
+
+function renderConversationMessages(mensajes, agentKey, customGreeting = null) {
+    const info = agentInfo[agentKey] || agentInfo.agente1;
     messages.replaceChildren();
-    agentDescription.textContent = agentInfo[agentKey].description;
-    renderMessage(agentInfo[agentKey].greeting, "bot");
+    agentDescription.textContent = info.description;
+    historyAgentTitle.textContent = info.shortLabel;
+    renderMessage(customGreeting || info.greeting, "bot");
+
+    if (Array.isArray(mensajes)) {
+        mensajes.forEach((item) => {
+            renderMessage(item.contenido, item.rol === "user" ? "user" : "bot");
+        });
+    }
+}
+
+function renderHistoryList(conversaciones, currentId) {
+    historyList.replaceChildren();
+    if (!Array.isArray(conversaciones) || conversaciones.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "history-empty";
+        empty.textContent = "Sin conversaciones guardadas.";
+        historyList.appendChild(empty);
+        return;
+    }
+
+    conversaciones.forEach((conv) => {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `history-item${conv.id === currentId ? " active" : ""}`;
+
+        const title = document.createElement("span");
+        title.className = "history-item-title";
+        title.textContent = conv.titulo || `Conversación #${conv.id}`;
+
+        const date = document.createElement("span");
+        date.className = "history-item-date";
+        date.textContent = conv.actualizada_en || "";
+
+        btn.append(title, date);
+        btn.addEventListener("click", () => openConversation(conv.id));
+        li.appendChild(btn);
+        historyList.appendChild(li);
+    });
+}
+
+async function loadHistoryForAgent(agentKey) {
+    renderQuickPrompts(agentKey);
+    try {
+        const response = await fetch(`/api/historial?agent=${encodeURIComponent(agentKey)}`);
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || "No se pudo cargar el historial.");
+        }
+        activeConversationId = data.conversacion_activa ? data.conversacion_activa.id : null;
+        renderHistoryList(data.conversaciones, activeConversationId);
+        renderConversationMessages(data.mensajes, agentKey);
+    } catch (error) {
+        renderConversationMessages([], agentKey);
+        renderMessage(error.message || "No se pudo cargar el historial.", "error");
+    }
+}
+
+async function openConversation(convId) {
+    try {
+        const response = await fetch(`/api/conversaciones/${convId}`);
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || "No se pudo abrir la conversación.");
+        }
+        const agentKey = data.conversacion.agent_key;
+        if (agentSelect.value !== agentKey) {
+            agentSelect.value = agentKey;
+            renderQuickPrompts(agentKey);
+        }
+        activeConversationId = data.conversacion.id;
+        renderConversationMessages(data.mensajes, agentKey);
+        await refreshHistoryList(agentKey);
+    } catch (error) {
+        renderMessage(error.message || "No se pudo abrir la conversación.", "error");
+    }
+}
+
+async function refreshHistoryList(agentKey) {
+    const response = await fetch(`/api/historial?agent=${encodeURIComponent(agentKey)}`);
+    if (!response.ok) return;
+    const data = await response.json();
+    renderHistoryList(data.conversaciones, activeConversationId);
 }
 
 agentSelect.addEventListener("change", () => {
-    resetChat(agentSelect.value);
+    loadHistoryForAgent(agentSelect.value);
+});
+
+toggleHistoryButton.addEventListener("click", () => {
+    const collapsed = historySidebar.classList.toggle("collapsed");
+    toggleHistoryButton.setAttribute("aria-expanded", String(!collapsed));
 });
 
 chatForm.addEventListener("submit", async (event) => {
@@ -48,7 +196,7 @@ chatForm.addEventListener("submit", async (event) => {
     messageInput.value = "";
     sendButton.disabled = true;
 
-    const loadingBubble = renderMessage("Consultando documentación oficial de OERAAE...", "loading");
+    const loadingRow = renderMessage("Consultando documentación oficial de OERAAE...", "loading");
 
     try {
         const response = await fetch("/api/chat", {
@@ -63,15 +211,17 @@ chatForm.addEventListener("submit", async (event) => {
         });
 
         const data = await response.json();
-        loadingBubble.remove();
+        loadingRow.remove();
 
         if (!response.ok) {
             throw new Error(data.error || "Ocurrió un error al consultar al asistente.");
         }
 
+        activeConversationId = data.conversacion_id || activeConversationId;
         renderMessage(data.reply, "bot");
+        await refreshHistoryList(agentSelect.value);
     } catch (error) {
-        loadingBubble.remove();
+        loadingRow.remove();
         renderMessage(error.message || "No fue posible completar la consulta.", "error");
     } finally {
         sendButton.disabled = false;
@@ -95,9 +245,13 @@ newConversationButton.addEventListener("click", async () => {
             throw new Error(data.error || "No fue posible reiniciar la conversación.");
         }
 
-        messages.replaceChildren();
-        agentDescription.textContent = agentInfo[agentKey].description;
-        renderMessage("Se ha iniciado una nueva conversación. El contexto anterior fue reiniciado.", "bot");
+        activeConversationId = data.conversacion_id;
+        renderConversationMessages(
+            [],
+            agentKey,
+            "Se ha iniciado una nueva conversación. El contexto anterior fue reiniciado."
+        );
+        await refreshHistoryList(agentKey);
     } catch (error) {
         renderMessage(error.message || "No fue posible reiniciar la conversación.", "error");
     } finally {
@@ -105,3 +259,5 @@ newConversationButton.addEventListener("click", async () => {
         messageInput.focus();
     }
 });
+
+loadHistoryForAgent(agentSelect.value);
