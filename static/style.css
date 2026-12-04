@@ -357,7 +357,31 @@ body {
 .agent-select-wrapper {
     flex: 1;
 }
+.sidebar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
 
+.clear-history-btn {
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid #fecaca;
+    background: #fee2e2;
+    color: #991b1b;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.clear-history-btn:hover {
+    background: #fecaca;
+}
+
+.clear-history-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
 @media (max-width: 840px) {
     .chat-shell {
         margin: 0;

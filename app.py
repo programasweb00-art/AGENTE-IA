@@ -252,3 +252,25 @@ def chat():
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=True)
+    @app.delete("/api/historial")
+def borrar_historial():
+    agent_key = request.args.get("agent")
+    if not agent_key:
+        data = request.get_json(silent=True) or {}
+        agent_key = data.get("agent")
+
+    if agent_key not in AGENTS:
+        return jsonify({"error": "Agente no válido"}), 400
+
+    limpiar_historial(agent_key)
+    nueva_id = crear_conversacion(agent_key)
+
+    active_map = session.get("active_conversations", {})
+    active_map[agent_key] = nueva_id
+    session["active_conversations"] = active_map
+
+    return jsonify({
+        "ok": True,
+        "conversacion_id": nueva_id,
+        "message": "Historial eliminado."
+    })

@@ -224,3 +224,13 @@ def consultar_saldo_laboratorio(codigo_lab: str):
             "encontrado": False,
             "mensaje": f"No fue posible consultar la base de datos: {exc}"
         }
+        def limpiar_historial(agent_key: str):
+    init_historial_db()
+    with _conectar() as connection:
+        connection.execute(
+            """
+            DELETE FROM conversaciones
+            WHERE agent_key = ?
+            """,
+            (agent_key,),
+        )

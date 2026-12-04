@@ -228,7 +228,32 @@ chatForm.addEventListener("submit", async (event) => {
         messageInput.focus();
     }
 });
+const clearHistoryButton = document.getElementById("clearHistoryButton");
 
+clearHistoryButton.addEventListener("click", async () => {
+    const agentKey = agentSelect.value;
+    const confirmar = window.confirm("¿Deseas eliminar todo el historial de esta área?");
+    if (!confirmar) return;
+
+    clearHistoryButton.disabled = true;
+    try {
+        const response = await fetch(`/api/historial?agent=${encodeURIComponent(agentKey)}`, {
+            method: "DELETE"
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || "No se pudo limpiar el historial.");
+        }
+
+        activeConversationId = data.conversacion_id;
+        renderConversationMessages([], agentKey, "Historial eliminado. Se inició una nueva conversación.");
+        await refreshHistoryList(agentKey);
+    } catch (error) {
+        renderMessage(error.message || "No se pudo limpiar el historial.", "error");
+    } finally {
+        clearHistoryButton.disabled = false;
+    }
+});
 newConversationButton.addEventListener("click", async () => {
     const agentKey = agentSelect.value;
     newConversationButton.disabled = true;
