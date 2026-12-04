@@ -125,7 +125,8 @@ def chat():
         conversation_state = session.get("conversation_state", {})
         previous_response_id = conversation_state.get(agent_key)
 
-        create_args = {"input": message.strip(), "tools": TOOLS}
+        # No envíes "tools" aquí: el agente de Foundry ya gestiona su configuración
+        create_args = {"input": message.strip()}
         if previous_response_id:
             create_args["previous_response_id"] = previous_response_id
 
@@ -152,7 +153,6 @@ def chat():
 
             follow_up_args = {
                 "input": tool_outputs,
-                "tools": TOOLS,
             }
             if getattr(response, "id", None):
                 follow_up_args["previous_response_id"] = response.id
