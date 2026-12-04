@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Asistente Virtual OERAAE - FIM UNI</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <main class="chat-shell">
+        <header class="chat-header">
+            <div>
+                <span class="institution-badge">UNI • FIM</span>
+                <h1>Asistente Virtual OERAAE</h1>
+                <p>Oficina de Estadística, Registro Académico y Actividades Económicas</p>
+            </div>
+        </header>
+
+        <section class="chat-body">
+            <div class="agent-controls">
+                <div class="agent-select-wrapper">
+                    <label for="agent">Seleccione el área de atención</label>
+                    <select id="agent" name="agent">
+                        <option value="agente1">Área de Registro Académico (Trámites, Matrícula y Constancias)</option>
+                        <option value="agente2">Área de Actividades Económicas (Caja Chica, Rendiciones y Requerimientos)</option>
+                    </select>
+                </div>
+                <button id="newConversationButton" class="secondary-button" type="button">Nueva conversación</button>
+            </div>
+
+            <div id="agentDescription" class="agent-description" role="status">
+                Asistente del Área de Registro Académico. Puedes consultar sobre trámites, matrícula y constancias.
+            </div>
+
+            <div id="messages" class="messages" aria-live="polite">
+                <div class="message bot">¡Hola! Soy el asistente de OERAAE. ¿En qué puedo ayudarte hoy?</div>
+            </div>
+
+            <form id="chatForm" class="chat-form">
+                <input id="messageInput" type="text" name="message" placeholder="Escribe tu consulta..." autocomplete="off" required>
+                <button id="sendButton" type="submit">Enviar</button>
+            </form>
+        </section>
+    </main>
+
+    <script src="/static/script.js"></script>
+</body>
+</html>
